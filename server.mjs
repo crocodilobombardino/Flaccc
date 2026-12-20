@@ -36,7 +36,13 @@ function sendJson(res, status, body) {
 }
 
 function text(value) {
-  return typeof value === 'string' ? value.trim() : '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  if (value && typeof value === 'object') {
+    if (typeof value.text === 'string') return value.text.trim();
+    if (Array.isArray(value.runs)) return value.runs.map(text).filter(Boolean).join(' ').trim();
+  }
+  return '';
 }
 
 function firstText(...values) {
@@ -50,8 +56,13 @@ function getVideoId(item) {
     item.youtubeId,
     item.youtube_id,
     item.id,
+    item.id?.videoId,
+    item.id?.video_id,
     item.video?.videoId,
     item.navigationEndpoint?.watchEndpoint?.videoId,
+    item.navigationEndpoint?.watchEndpoint?.video_id,
+    item.watchEndpoint?.videoId,
+    item.endpoint?.watchEndpoint?.videoId,
   );
 }
 
@@ -78,8 +89,32 @@ function getDuration(item) {
 }
 
 function getArtwork(item) {
-  const candidates = [item.artworkURL, item.thumbnail, item.thumbnailUrl, item.thumbnails?.at?.(-1)?.url, item.video?.thumbnail];
+  const candidates = [
+    item.artworkURL,
+    item.thumbnail,
+    item.thumbnailUrl,
+    item.thumbnails?.at?.(-1)?.url,
+    item.thumbnails?.at?.(-1)?.url?.url,
+    item.thumbnail?.thumbnails?.at?.(-1)?.url,
+    item.video?.thumbnail,
+  ];
   return candidates.map(text).find((url) => /^https:\/\//i.test(url)) || undefined;
+}
+
+function collectSearchItems(value, output = [], seen = new Set(), budget = { left: 3000 }) {
+  if (budget.left-- <= 0 || value == null || typeof value !== 'object') return output;
+  if (Array.isArray(value)) {
+    for (const child of value) collectSearchItems(child, output, seen, budget);
+    return output;
+  }
+  const id = getVideoId(value);
+  const title = getTitle(value);
+  if (id && title && /^[A-Za-z0-9_-]{11}$/.test(id) && !seen.has(id)) {
+    seen.add(id);
+    output.push(value);
+  }
+  for (const child of Object.values(value)) collectSearchItems(child, output, seen, budget);
+  return output;
 }
 
 async function muzo(path, options = {}) {
@@ -102,7 +137,11 @@ async function muzo(path, options = {}) {
 async function search(q) {
   const response = await muzo(`/ytm/search?q=${encodeURIComponent(q)}`);
   const data = await response.json();
-  const rows = Array.isArray(data) ? data : data.results ?? data.songs ?? data.tracks ?? data.items ?? [];
+  const rows = collectSearchItems(data);
+  if (rows.length === 0) {
+    const topLevelKeys = data && typeof data === 'object' ? Object.keys(data).slice(0, 30) : [];
+    console.warn(`Muzo search returned no recognizable tracks; top-level keys: ${topLevelKeys.join(', ') || '(none)'}`);
+  }
   return rows
     .map((item) => {
       const id = getVideoId(item);
