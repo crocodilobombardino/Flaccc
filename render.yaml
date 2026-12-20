@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: muzo-bitchord-addon
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: MUZO_KEY
+        sync: false
+      - key: ADDON_PATH_SECRET
+        generateValue: true
